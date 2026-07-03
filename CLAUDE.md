@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-`claude-cage` is a small project: a `Dockerfile` that builds the sandbox image, a POSIX shell script `bin/claude-cage` that manages the Podman container lifecycle from the host, and a container entrypoint `bin/cage-entrypoint` that prepares GPG before launching Claude Code. There are no build systems, package managers, or test suites.
+`claude-cage` is a small project: a `Dockerfile` that builds the sandbox image, a POSIX shell script `bin/claude-cage` that manages the Podman container lifecycle from the host, and a container entrypoint `container/cage-entrypoint` that prepares GPG before launching Claude Code. There are no build systems, package managers, or test suites.
+
+`bin/` holds only scripts meant for the *host* PATH (`claude-cage`); `container/` holds scripts that are copied into the image and only make sense running inside it (`cage-entrypoint`, `gpg-unlock`). Keeping them apart matters because users are expected to add `bin/` to their host `PATH` — if the container-only scripts lived there too, they'd show up as (non-functional) host commands.
 
 ## Architecture
 
@@ -31,7 +33,7 @@ A POSIX `sh` script (no bashisms). It:
 - Exposes the host's `~/.gitconfig` (read-only, at its usual path) and `~/.gnupg` (read-only, at the staging path `/home/dev/.gnupg-host`) when they exist, so commits use the real git identity and GPG keys. `--no-git` skips both. These dotfile mounts deliberately omit the `:Z`/`:z` label to avoid relabeling — and breaking — the host's own files. The mount args are assembled with a space-safe `set --` prepend that keeps the image immediately before the forwarded `claude` args.
 - Builds the image automatically on first use; `--rebuild` forces a rebuild.
 
-### `bin/cage-entrypoint`
+### `container/cage-entrypoint`
 
 The image `ENTRYPOINT`. It prepares GPG and then `exec claude "$@"`, so all `podman run` arguments still reach Claude Code. The host `~/.gnupg` almost always arrives over **virtiofs** (Podman runs inside a VM), and virtiofs cannot host the `gpg-agent` Unix socket — so a `GNUPGHOME` placed directly on that mount fails to start the agent. To work around this, when `~/.gnupg-host` is present the entrypoint builds a real `GNUPGHOME` at `~/.gnupg` on the socket-capable home volume: it copies the public keyring and `trustdb.gpg` (small, non-secret, and writable so gpg can update trust) and symlinks `private-keys-v1.d` back to the read-only host mount (secret keys are read live, never persisted into the volume). It also writes a `gpg-agent.conf` pinning `pinentry-program` to `/usr/bin/pinentry-tty` (the host's own config may point at a GUI pinentry that isn't installed here; `pinentry-tty` prompts inline rather than drawing a full-screen curses dialog that would clash with Claude's terminal UI), sets a long cache TTL (`default-cache-ttl`/`max-cache-ttl` ≈ 30 days), and exports `GPG_TTY` so pinentry can prompt. A `.cage-managed` marker lets a later run without the keys mounted clean the directory back up.
 
@@ -39,7 +41,7 @@ Because the entrypoint only sets `GPG_TTY` for the `claude` process tree, the im
 
 Finally, when the keys are mounted and a `user.signingkey` is configured, the entrypoint runs `gpg-unlock` once **at startup** (before `exec claude`) to prime the passphrase cache, so Claude's non-interactive commits can sign without a per-commit prompt. This is non-fatal: skipping or cancelling the prompt still launches Claude.
 
-### `bin/gpg-unlock`
+### `container/gpg-unlock`
 
 A helper on the image `PATH`. Because Claude runs `git` non-interactively and cannot type the key passphrase, the key is unlocked once per session — automatically at startup by the entrypoint, or manually by running `gpg-unlock` in an interactive shell. It sets `GPG_TTY`, then makes one throwaway signature (with `user.signingkey`) to trigger the `pinentry-tty` prompt and populate the shared `gpg-agent` cache; Claude's later commits reuse the cached passphrase (held for the long TTL above). It is inert if no signing key is present or there is no terminal.
 

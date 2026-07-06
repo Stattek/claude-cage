@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-`claude-cage` is a small project: a `Dockerfile` that builds the sandbox image, a POSIX shell script `bin/claude-cage` that manages the Podman container lifecycle from the host, and a container entrypoint `container/cage-entrypoint` that prepares GPG before launching Claude Code. There are no build systems, package managers, or test suites.
+`claude-cage` is a small project: a `Dockerfile` that builds the sandbox image and a POSIX shell script `bin/claude-cage` that manages the Podman container lifecycle from the host. There are no build systems, package managers, or test suites.
 
-`bin/` holds only scripts meant for the *host* PATH (`claude-cage`); `container/` holds scripts that are copied into the image and only make sense running inside it (`cage-entrypoint`, `gpg-unlock`). Keeping them apart matters because users are expected to add `bin/` to their host `PATH` — if the container-only scripts lived there too, they'd show up as (non-functional) host commands.
+Committing from inside the container is not supported (see the README's "Committing your changes" section) — `git` is installed only for read operations (status, diff, log, etc.); there is no host git identity or GPG mounted into the container.
 
 ## Architecture
 
@@ -20,30 +20,29 @@ Builds the `claude-cage` image on top of `node:26-trixie-slim`. Key layers in or
 4. **Android SDK** — downloaded via `sdkmanager` into `ANDROID_HOME=/opt/android-sdk`. The `cmdline-tools` zip version and SHA-1 are pinned as build args (`CMDLINE_TOOLS_VERSION`, `CMDLINE_TOOLS_SHA1`) and must be updated together when upgrading. Similarly `ANDROID_PLATFORM` and `BUILD_TOOLS` are build args.
 5. **Runtime user** — a non-root `dev` user owns `$ANDROID_HOME` so in-container `sdkmanager` calls work.
 
+`gnupg` is installed only as a build-time dependency (the Google Cloud CLI layer pipes Google's apt key through `gpg --dearmor`) — it is not part of any runtime git/signing feature.
+
 The `ENTRYPOINT` is `claude`, so all arguments passed to `podman run` are forwarded directly to Claude Code.
 
 ### `bin/claude-cage`
 
 A POSIX `sh` script (no bashisms). It:
 
-- Parses `--help`, `--rebuild`, `--no-git`, and `--volume[=SUFFIX]` flags from anywhere in the argument list, forwarding everything else to `claude` inside the container.
+- Parses `--help`, `--rebuild`, and `--volume[=SUFFIX]` flags from anywhere in the argument list, forwarding everything else to `claude` inside the container.
 - Derives the build context from its own location (`dirname` of the script → parent = repo root), so it works regardless of where it is invoked from.
 - Names the home volume `claude-cage-home` or `claude-cage-home-<suffix>`, mounting it at `/home/dev` to persist `~/.claude`, `~/.claude.json`, and shell history.
 - Mounts `$PWD` at `/workspace:Z` (the `:Z` label is required for SELinux hosts).
-- Exposes the host's `~/.gitconfig` (read-only, at its usual path) and `~/.gnupg` (read-only, at the staging path `/home/dev/.gnupg-host`) when they exist, so commits use the real git identity and GPG keys. `--no-git` skips both. These dotfile mounts deliberately omit the `:Z`/`:z` label to avoid relabeling — and breaking — the host's own files. The mount args are assembled with a space-safe `set --` prepend that keeps the image immediately before the forwarded `claude` args.
-- Builds the image automatically on first use; `--rebuild` forces a rebuild.
+- Builds the image automatically on first use; `--rebuild` forces a full `--no-cache` rebuild, so floating (unpinned) dependencies like Claude Code actually pick up new releases instead of Docker reusing a stale cached layer.
 
-### `container/cage-entrypoint`
+### `container/CLAUDE-TEMPLATE.md`
 
-The image `ENTRYPOINT`. It prepares GPG and then `exec claude "$@"`, so all `podman run` arguments still reach Claude Code. The host `~/.gnupg` almost always arrives over **virtiofs** (Podman runs inside a VM), and virtiofs cannot host the `gpg-agent` Unix socket — so a `GNUPGHOME` placed directly on that mount fails to start the agent. To work around this, when `~/.gnupg-host` is present the entrypoint builds a real `GNUPGHOME` at `~/.gnupg` on the socket-capable home volume: it copies the public keyring and `trustdb.gpg` (small, non-secret, and writable so gpg can update trust) and symlinks `private-keys-v1.d` back to the read-only host mount (secret keys are read live, never persisted into the volume). It also writes a `gpg-agent.conf` pinning `pinentry-program` to `/usr/bin/pinentry-tty` (the host's own config may point at a GUI pinentry that isn't installed here; `pinentry-tty` prompts inline rather than drawing a full-screen curses dialog that would clash with Claude's terminal UI), sets a long cache TTL (`default-cache-ttl`/`max-cache-ttl` ≈ 30 days), and exports `GPG_TTY` so pinentry can prompt. A `.cage-managed` marker lets a later run without the keys mounted clean the directory back up.
+Copied into the image at `/home/dev/.claude/CLAUDE.md` (Claude Code's user-level memory file, loaded for every project regardless of that project's own `CLAUDE.md`). It tells Claude it's running inside the cage and not to attempt commits itself — instead to hand the user ready-to-run `git add`/`git commit` commands (with a full commit message including a `Co-authored-by:` trailer) to execute on the host.
 
-Because the entrypoint only sets `GPG_TTY` for the `claude` process tree, the image *also* sets it from the shell startup files (`/etc/profile.d/gpg-tty.sh`, `/etc/bash.bashrc`, `/etc/fish/conf.d/gpg-tty.fish`) so that shells opened separately via `podman exec` can sign too. Without a terminal, pinentry fails with `Inappropriate ioctl for device`.
+This only seeds a *fresh* `claude-cage-home` volume: Podman/Docker copies an image directory's existing content into a named volume the first time it's mounted, but never resyncs an already-populated volume on later runs or rebuilds — so edits the user makes to their own `~/.claude/CLAUDE.md` are never overwritten. Wording changes to the template only reach volumes created after the change; existing volumes keep whatever was copied in originally.
 
-Finally, when the keys are mounted and a `user.signingkey` is configured, the entrypoint runs `gpg-unlock` once **at startup** (before `exec claude`) to prime the passphrase cache, so Claude's non-interactive commits can sign without a per-commit prompt. This is non-fatal: skipping or cancelling the prompt still launches Claude.
+## Committing from inside the container
 
-### `container/gpg-unlock`
-
-A helper on the image `PATH`. Because Claude runs `git` non-interactively and cannot type the key passphrase, the key is unlocked once per session — automatically at startup by the entrypoint, or manually by running `gpg-unlock` in an interactive shell. It sets `GPG_TTY`, then makes one throwaway signature (with `user.signingkey`) to trigger the `pinentry-tty` prompt and populate the shared `gpg-agent` cache; Claude's later commits reuse the cached passphrase (held for the long TTL above). It is inert if no signing key is present or there is no terminal.
+Not supported — see the README. `/workspace` is typically a virtiofs bind mount (Podman running in a VM, e.g. on macOS), and git's low-level object writes fail unpredictably on that filesystem. There is no host git identity or GPG mounted in; commit from the host instead.
 
 ## Common tasks
 

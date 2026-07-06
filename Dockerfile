@@ -14,7 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nano \
     ca-certificates \
     gnupg \
-    pinentry-tty \
     fish \
     openjdk-25-jdk-headless \
  && rm -rf /var/lib/apt/lists/* \
@@ -87,30 +86,22 @@ RUN curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
  && rm -rf /var/lib/apt/lists/*
 # -------------------------------------------------------------------------
 
-# GPG's pinentry needs to know which terminal to prompt on (via $GPG_TTY).
-# Interactive shells opened separately (e.g. `podman exec ... bash`) don't run the
-# entrypoint, so set it in the shell startup files: login/POSIX shells via
-# profile.d, interactive Bash via bash.bashrc, and fish via conf.d. Without this,
-# signing fails with "Inappropriate ioctl for device".
-RUN printf '%s\n' '[ -t 0 ] && GPG_TTY=$(tty) && export GPG_TTY' \
-      > /etc/profile.d/gpg-tty.sh \
- && printf '\n%s\n' '[ -t 0 ] && GPG_TTY=$(tty) && export GPG_TTY' \
-      >> /etc/bash.bashrc \
- && mkdir -p /etc/fish/conf.d \
- && printf '%s\n' 'if isatty stdin' '    set -gx GPG_TTY (tty)' 'end' \
-      > /etc/fish/conf.d/gpg-tty.fish
-
 # Run as a non-root user; own the SDK so on-the-fly sdkmanager updates work
 RUN useradd -m dev && chown -R dev:dev $ANDROID_HOME
 USER dev
 WORKDIR /workspace
 
+# Seed a standing user-level CLAUDE.md so Claude knows it's running in the
+# cage (virtiofs /workspace, no working git commit) regardless of which
+# project it's operating on. This only takes effect on a fresh home volume:
+# Podman/Docker copies the image's existing directory content into a named
+# volume the first time it's mounted, but never resyncs an already-populated
+# one, so an existing volume's copy (including any edits the user made) is
+# left alone on rebuilds.
+COPY --chown=dev:dev --chmod=644 container/CLAUDE-TEMPLATE.md /home/dev/.claude/CLAUDE.md
+
 # Claude Code's auto-updater tries to write to the global pnpm store, which is
 # read-only inside the image. Disable it so it doesn't error or stall on start.
 ENV DISABLE_AUTOUPDATER=1
 
-# Entrypoint prepares GPG (see the script) then execs claude, forwarding all args.
-# gpg-unlock lets the user cache the signing passphrase once per session.
-COPY --chmod=755 container/cage-entrypoint /usr/local/bin/cage-entrypoint
-COPY --chmod=755 container/gpg-unlock /usr/local/bin/gpg-unlock
-ENTRYPOINT ["/usr/local/bin/cage-entrypoint"]
+ENTRYPOINT ["claude"]

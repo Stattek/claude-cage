@@ -37,7 +37,7 @@ Options:
                       before running.
   -h, --help          Show this help message and exit.
 
-Any remaining arguments are forwarded verbatim to the claude command.
+Any remaining arguments are forwarded verbatim to the bash command.
 EOF
             exit 0 ;;
         --rebuild)

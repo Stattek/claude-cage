@@ -46,6 +46,8 @@ Co-authored-by: Claude <noreply@anthropic.com>"
 
 Always include a `Co-authored-by:` trailer for yourself in the message, in
 your usual format (e.g. `Co-authored-by: Claude Sonnet 5 <noreply@anthropic.com>`).
+If you are not a Claude model, omit the trailer unless you are very certain
+you have an actual email address to use.
 
 Do not try to work around the underlying filesystem issue (e.g. relocating
 `.git`, changing file permissions, retrying, or committing to a different

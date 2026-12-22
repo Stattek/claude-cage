@@ -68,7 +68,6 @@ WORKDIR /workspace
 # volume the first time it's mounted, but never resyncs an already-populated
 # one, so an existing volume's copy (including any edits the user made) is
 # left alone on rebuilds.
-# TODO: will this work with other harnesses like opencode?
 COPY --chown=dev:dev --chmod=644 container/CLAUDE-TEMPLATE.md /home/dev/.claude/CLAUDE.md
 
 # copy opencode configuration so the container can connect to local

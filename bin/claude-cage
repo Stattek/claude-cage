@@ -24,7 +24,7 @@ while [ "$n" -gt 0 ]; do
             cat >&2 <<'EOF'
 Usage: claude-cage [OPTIONS] [CLAUDE_ARGS...]
 
-Run Claude Code in an isolated Podman sandbox.
+Run Claude Code/Opencode in an isolated Podman sandbox.
 
 Options:
   --volume[=SUFFIX]   Use a named home volume with the given suffix.

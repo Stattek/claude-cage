@@ -103,6 +103,8 @@ The container limits what an agent can reach, but it is not a complete barrier:
   repository, that includes the `claude-cage` script itself.
 - **Network access is unrestricted**, including your local network.
 - **Credentials in the home volume** can be read by anything in the container.
+- **Memory usage is uncapped** and processes have the potential to use
+  as much memory as possible.
 
 `sudo` doesn't work inside the container. To add system packages, edit the
 `Dockerfile` and run `claude-cage --rebuild`.

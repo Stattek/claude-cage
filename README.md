@@ -1,108 +1,114 @@
 # claude-cage
 
-Run [Claude Code](https://claude.ai/code) in an isolated [Podman](https://podman.io/) sandbox.
+Run [Claude Code](https://claude.ai/code) and [opencode](https://opencode.ai/)
+in a rootless [Podman](https://podman.io/) container.
 
-`claude-cage` builds a container image tailored for **Node.js and Android development** and launches it with your current working directory mounted at `/workspace`. The image comes with Claude Code and the Android SDK pre-installed. Claude Code's configuration and history are stored in a named Podman volume so they persist across runs without touching your host home directory.
+`claude-cage` builds an Arch Linux image with common development tools (Rust,
+Go, Python, Node.js, C/C++) and opens a shell in it, with your current directory
+mounted at `/workspace`.
 
-## Features
-
-- **Isolation** — Claude Code runs inside a container; it cannot reach your host filesystem beyond the directory you explicitly mount.
-- **Named volumes** — Use `--volume <suffix>` to maintain multiple independent Claude Code instances, each with their own configuration and history.
-- **Auto-build** — The container image is built automatically on first use and can be rebuilt at any time with `--rebuild`.
-- **Node.js & Android ready** — The image is purpose-built for Node.js and Android development, with the Android SDK (platform tools, build tools, and an emulator-ready platform) pre-installed alongside a JDK.
-- **Full Claude Code CLI** — All arguments are forwarded verbatim to the `claude` command inside the container.
-
-## Requirements
-
-- [Podman](https://podman.io/) (rootless mode recommended)
+This is a fork of
+[svenjacobs/claude-cage](https://github.com/svenjacobs/claude-cage).
 
 ## Installation
 
-Clone the repository and add the `bin` directory to your shell's `PATH`:
+You need Podman, preferably in rootless mode. Clone the repository:
 
 ```sh
-git clone https://github.com/svenjacobs/claude-cage
+git clone https://github.com/Stattek/claude-cage.git
 ```
 
-Then add the following line to your shell's configuration file (e.g. `~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`):
+Then add its `bin` directory to your `PATH`:
 
 ```sh
-# bash / zsh
+# Bash / Zsh
 export PATH="/path/to/claude-cage/bin:$PATH"
 ```
 
 ```fish
-# fish
+# Fish
 fish_add_path /path/to/claude-cage/bin
 ```
 
-Replace `/path/to/claude-cage` with the actual path where you cloned the repository.
-
-After reloading your shell (or opening a new terminal), the `claude-cage` command will be available.
-
 ## Usage
 
-```
-claude-cage [OPTIONS] [CLAUDE_ARGS...]
+Run `claude-cage` from a project directory, then start an agent from the shell:
+
+```sh
+claude-cage
+claude    # or: opencode
 ```
 
-Run from any project directory — it is mounted at `/workspace` inside the container.
-
-### Options
+The image is built on first use.
 
 | Option | Description |
-|---|---|
-| `--volume[=SUFFIX]` | Use a named home volume with the given suffix. The volume is named `claude-cage-home[-SUFFIX]` and holds `~/.claude`, `~/.claude.json`, and shell history. A new volume is created automatically on first use. |
-| `--rebuild` | Force a rebuild of the container image before running. |
+| --- | --- |
+| `--volume SUFFIX` | Use the home volume `claude-cage-home-SUFFIX`. |
+| `--rebuild` | Rebuild the image without cache, updating its packages. |
 | `-h`, `--help` | Show help and exit. |
 
-### Examples
+Other arguments are passed to `bash`, not `claude`. To start an agent directly,
+use `-c`:
 
 ```sh
-# Run Claude Code in the current directory (default volume)
-claude-cage
-
-# Use a separate volume named "claude-cage-home-work"
-claude-cage --volume work
-
-# Force a rebuild of the image, then run
-claude-cage --rebuild
-
-# Pass arguments to the claude command
-claude-cage --volume personal "explain this codebase"
+claude-cage -c "claude --resume"
 ```
 
-## Committing your changes
+## Home volumes
 
-`git` is installed in the container so Claude can inspect history, diffs, and
-status, but **committing from inside the container is not supported**. On many
-Podman setups (in particular Podman Desktop on macOS), the project folder is
-shared into the container over a network-like filesystem that doesn't fully
-support the way git writes new commits, so commits can fail unpredictably.
+Settings, credentials and history are kept in a Podman volume mounted at
+`/home/dev`. All projects share `claude-cage-home` unless you pass `--volume`.
+Use a separate volume for projects you don't trust.
 
-Instead, review Claude's changes and commit them from your host as usual —
-`/workspace` is just your regular project directory, so your normal `git`
-setup, identity, and GPG signing all keep working there without any extra
-configuration.
+The files in `container/` are only copied into **new** volumes. To update an
+existing volume, edit the files inside the container.
 
-## Advanced usage
+## Local models
 
-### Entering the container shell
+`container/opencode-template.jsonc` is an empty opencode configuration. To use a
+model server running on the host, such as `llama-server`, add it as a provider:
 
-While `claude-cage` is running, you can open an interactive Bash shell inside the container:
-
-```sh
-podman exec -it CONTAINER_NAME /bin/bash
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "llama.cpp": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llama-server (local)",
+      "options": {
+        // change the port to match your server
+        "baseURL": "http://host.containers.internal:8080/v1"
+      },
+      "models": {
+        "your-model-id": { "name": "Your model" }
+      }
+    }
+  }
+}
 ```
 
-Replace `CONTAINER_NAME` with the actual container name or ID (find it with `podman ps`).
+Use `host.containers.internal` rather than `localhost`, which refers to the
+container itself.
 
-### Installing skills
+For new volumes, edit the template and run `claude-cage --rebuild` before
+creating the volume. For an existing volume, edit
+`~/.config/opencode/opencode.jsonc` inside the container.
 
-Install skills from inside the container shell, for example:
+## Security
 
-```sh
-pnpx skills add -g JuliusBrussee/caveman
-```
+The container limits what an agent can reach, but it is not a complete barrier:
 
-Because the home volume persists across runs, an installed skill is available in all future sessions that use the same volume.
+- **Mounted files are writable.** Don't run it from your home directory, and
+  review changes before running project code on the host. If you mount this
+  repository, that includes the `claude-cage` script itself.
+- **Network access is unrestricted**, including your local network.
+- **Credentials in the home volume** can be read by anything in the container.
+
+`sudo` doesn't work inside the container. To add system packages, edit the
+`Dockerfile` and run `claude-cage --rebuild`.
+
+## Committing changes
+
+Review and commit from the host. Commits from inside the container are not
+supported because they can fail on some Podman file shares, and your git
+identity and signing keys are not available there.

@@ -78,9 +78,5 @@ COPY --chown=dev:dev --chmod=644 container/opencode-template.jsonc /home/dev/.co
 # nicer bashrc
 COPY --chown=dev:dev --chmod=644 container/bashrc-template /home/dev/.bashrc
 
-# Claude Code's auto-updater tries to write to the global pnpm store, which is
-# read-only inside the image. Disable it so it doesn't error or stall on start.
-ENV DISABLE_AUTOUPDATER=1
-
 # this is the command that we're going to run when the container starts
 ENTRYPOINT ["bash"]

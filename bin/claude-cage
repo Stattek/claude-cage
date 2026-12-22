@@ -71,6 +71,7 @@ fi
 # Named volumes are created automatically if they don't exist yet.
 exec podman run -it --rm \
     --userns=keep-id \
+    --security-opt=no-new-privileges \
     -v "$PWD:/workspace:Z" \
     -v "$vol:/home/dev" \
     "$image" "$@"

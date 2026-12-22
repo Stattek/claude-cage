@@ -7,6 +7,7 @@ RUN yes | pacman -Syu \
     gcc \
     rust \
     python \
+    python-pip \
     opencode \
     man-db \
     fd \
@@ -21,10 +22,37 @@ RUN yes | pacman -Syu \
     base-devel \
     bash-completion \
     neovim \
+    go \
+    jq \
+    shellcheck \
+    uv \
+    npm \
     vim
 
-# Run as a non-root user :D
+# create non-root dev user that will be used for the final command
 RUN useradd -m dev
+
+# now let's create our temporary user to install yay
+RUN useradd -m yay-builder && \
+    echo 'yay-builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/yay-builder && \
+    chmod 0440 /etc/sudoers.d/yay-builder
+USER yay-builder
+# build yay for the first time as user `yay-builder`
+RUN cd ~ && \
+    git clone https://aur.archlinux.org/yay.git && \
+    cd yay && \
+    yes | makepkg -si
+
+# install AUR packages
+RUN yes | yay -S --needed \
+    claude-code
+
+# delete yay-builder and its home directory
+USER root
+RUN rm /etc/sudoers.d/yay-builder && \
+    userdel -r yay-builder
+
+# done installing stuff; run as dev
 USER dev
 # start container in the caller's current directory
 WORKDIR /workspace
@@ -47,9 +75,12 @@ COPY --chown=dev:dev --chmod=644 container/CLAUDE-TEMPLATE.md /home/dev/.claude/
 # agents, for example.
 COPY --chown=dev:dev --chmod=644 container/opencode-template.jsonc /home/dev/.config/opencode/opencode.jsonc
 
+# nicer bashrc
+COPY --chown=dev:dev --chmod=644 container/bashrc-template /home/dev/.bashrc
+
 # Claude Code's auto-updater tries to write to the global pnpm store, which is
 # read-only inside the image. Disable it so it doesn't error or stall on start.
 ENV DISABLE_AUTOUPDATER=1
 
 # this is the command that we're going to run when the container starts
-ENTRYPOINT ["sh"]
+ENTRYPOINT ["bash"]

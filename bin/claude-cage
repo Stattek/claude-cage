@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Run Claude Code in an isolated Podman sandbox.
+# Run Claude Code/Opencode in an isolated Podman sandbox.
 # Optional --volume SUFFIX selects the home volume holding ~/.claude,
 # ~/.claude.json and history. The suffix is appended to "claude-cage-home"
 # (e.g. --volume work -> claude-cage-home-work); with no flag the default

@@ -32,16 +32,16 @@ EOF
 )"
 ```
 
-**Fish** (no heredocs — but a quoted string can span multiple lines directly,
+**Fish** (no heredocs — but a single-quoted string can span multiple lines directly,
 so put the whole message in one `-m` with literal blank lines inside it):
 
 ```fish
 git add path/to/file1 path/to/file2
-git commit -m "Short summary of the change
+git commit -m 'Short summary of the change
 
 Longer description if needed, focused on why.
 
-Co-authored-by: Claude <noreply@anthropic.com>"
+Co-authored-by: Claude <noreply@anthropic.com>'
 ```
 
 Always include a `Co-authored-by:` trailer for yourself in the message, in

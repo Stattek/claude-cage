@@ -54,6 +54,18 @@ use `-c`:
 claude-cage -c "claude --resume"
 ```
 
+### Running commands in a running container
+
+While `claude-cage` is running, use `podman exec` from another terminal on the
+host to run any command in the same container, such as a second shell:
+
+```sh
+podman exec -it CONTAINER_NAME bash
+```
+
+Replace `CONTAINER_NAME` with the container's name or ID, shown by `podman ps`,
+and `bash` with the command you want to run.
+
 ## Home volumes
 
 Settings, credentials and history are kept in a Podman volume mounted at
